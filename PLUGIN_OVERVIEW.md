@@ -6,6 +6,8 @@ Selecting the thread clears its highlight. Starting work again or an error also 
 
 Middle-click the title of an open split pane to close it using BB's close control. This also works for other pane titles with a close button. The sidebar thread list is unaffected.
 
+Clicking a thread in the sidebar opens it in a new split pane (or focuses it if already open) instead of replacing the active pane; `Ctrl+Click` / `Cmd+Click` opens it in place in the current pane.
+
 ## How it works
 
 The plugin observes thread status while the BB window is open and stores highlights in that client's local storage. It does not reconstruct completion events that happened while the window was closed. A highlight means a transition to idle was observed; check the conversation to confirm the task result.

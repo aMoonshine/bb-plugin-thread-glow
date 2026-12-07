@@ -4,6 +4,8 @@ Thread Glow highlights a thread in orange when it changes from active to idle. T
 
 Middle-click an open split-pane title to close that pane. This also works for other open pane titles that have a close button. It does not close threads from the sidebar.
 
+Clicking a thread in the sidebar opens it in a new split pane (or focuses it if already open) instead of replacing the active pane; `Ctrl+Click` / `Cmd+Click` opens it in place in the current pane.
+
 ## Requirements
 
 BB 0.47 or later and BB Plugin SDK 0.6.79 or later. No external account or service is required.

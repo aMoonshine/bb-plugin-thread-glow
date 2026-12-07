@@ -1,21 +1,31 @@
 {
   "name": "bb-plugin-thread-glow",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "license": "MIT",
   "type": "module",
+  "keywords": [
+    "bb-plugin",
+    "threads",
+    "sidebar",
+    "split-view",
+    "status"
+  ],
   "engines": {
     "bb": ">=0.47",
     "bbPluginSdk": ">=0.6.79"
   },
   "bb": {
     "name": "Thread Glow",
-    "description": "Highlights completed threads and closes open panes with a middle-click.",
+    "description": "Highlights completed threads, opens sidebar threads in split panes, and closes panes with a middle-click.",
     "branding": {
       "icon": "Circle"
     },
     "server": "./server.ts",
     "app": "./app.tsx",
     "skills": []
+  },
+  "bbMarketplace": {
+    "category": "thread-management"
   },
   "dependencies": {},
   "devDependencies": {

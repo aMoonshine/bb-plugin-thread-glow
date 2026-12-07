@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { definePluginApp, experimental_useSidebarThreads, useBbContext, useSidebarSplitLayout } from "@get-bb/plugin-sdk/app";
+import { definePluginApp, experimental_useSidebarThreads, useBbContext, useBbNavigate, useSidebarSplitLayout } from "@get-bb/plugin-sdk/app";
 
 const KEY = "thread-glow.completed.v1";
 const CLASS = "thread-glow-completed";
@@ -18,15 +18,19 @@ function closeButtonForTitle(target: EventTarget | null): HTMLButtonElement | nu
 function Monitor() {
   const { threads, status } = experimental_useSidebarThreads();
   const { threadId } = useBbContext();
+  const navigate = useBbNavigate();
   const split = useSidebarSplitLayout();
   const focusedThreadId = split?.panes.find(pane => pane.isFocused)?.threadId ?? threadId;
   const focusedThreadRef = useRef(focusedThreadId);
   focusedThreadRef.current = focusedThreadId;
+  const navigateRef = useRef(navigate);
+  navigateRef.current = navigate;
   const previous = useRef(new Map<string, string>());
   const completed = useRef(new Set<string>());
   const ready = useRef(false);
   const paneThreads = useRef(new Map<string, string>());
   const paintRef = useRef<() => void>(() => {});
+  const dragOriginRef = useRef<{ x: number; y: number } | null>(null);
 
   useEffect(() => {
     try {
@@ -48,12 +52,32 @@ function Monitor() {
       });
     };
     paintRef.current = paint;
+    const onPointerDown = (event: PointerEvent) => {
+      if (event.button !== 0) return;
+      dragOriginRef.current = { x: event.clientX, y: event.clientY };
+    };
     const onClick = (event: MouseEvent) => {
       const target = event.target;
       if (!(target instanceof Element)) return;
       const row = target.closest<HTMLElement>('[data-sidebar-thread-id]');
       const id = row?.dataset.sidebarThreadId;
       if (id && completed.current.delete(id)) { save(); paint(); }
+
+      if (!row || !id || event.button !== 0 || event.shiftKey || event.altKey) return;
+      const nestedInteractive = target.closest('button, input, textarea, [role="menu"], [role="menuitem"]');
+      if (nestedInteractive && nestedInteractive !== row) return;
+      const origin = dragOriginRef.current;
+      dragOriginRef.current = null;
+      if (origin && Math.hypot(event.clientX - origin.x, event.clientY - origin.y) > 6) return;
+
+      // Invert sidebar thread click behavior:
+      // - Plain click -> open in a new split pane (or focus if already open)
+      // - Ctrl+Click / Cmd+Click -> open in the current focused pane (replace)
+      const replaceCurrent = event.ctrlKey || event.metaKey;
+      event.preventDefault();
+      event.stopPropagation();
+      event.stopImmediatePropagation();
+      navigateRef.current.toThread(id, { split: !replaceCurrent });
     };
     const onMiddleDown = (event: MouseEvent) => {
       if (event.button === 1 && closeButtonForTitle(event.target)) event.preventDefault();
@@ -74,12 +98,13 @@ function Monitor() {
       const id = focusedThreadRef.current;
       if (id && completed.current.delete(id)) { save(); paint(); }
     };
+    document.addEventListener("pointerdown", onPointerDown, true);
     document.addEventListener("click", onClick, true);
     document.addEventListener("mousedown", onMiddleDown, true);
     document.addEventListener("auxclick", onMiddleClick, true);
     window.addEventListener("focus", onFocus);
     paint();
-    return () => { observer.disconnect(); document.removeEventListener("click", onClick, true); document.removeEventListener("mousedown", onMiddleDown, true); document.removeEventListener("auxclick", onMiddleClick, true); window.removeEventListener("focus", onFocus); document.querySelectorAll(`.${CLASS}, .${HEADER_CLASS}`).forEach(el => el.classList.remove(CLASS, HEADER_CLASS)); paintRef.current = () => {}; style.remove(); };
+    return () => { observer.disconnect(); document.removeEventListener("pointerdown", onPointerDown, true); document.removeEventListener("click", onClick, true); document.removeEventListener("mousedown", onMiddleDown, true); document.removeEventListener("auxclick", onMiddleClick, true); window.removeEventListener("focus", onFocus); document.querySelectorAll(`.${CLASS}, .${HEADER_CLASS}`).forEach(el => el.classList.remove(CLASS, HEADER_CLASS)); paintRef.current = () => {}; style.remove(); };
   }, []);
 
   useEffect(() => {
