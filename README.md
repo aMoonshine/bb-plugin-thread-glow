@@ -19,3 +19,7 @@ BB 0.47 or later and BB Plugin SDK 0.6.79 or later. No external account or servi
 ## Development
 
 Install dependencies with `npm install`, run `npm run typecheck`, then build with `bb plugin build`. Install a local development copy with `bb plugin install .`.
+
+## License
+
+MIT, see [LICENSE](LICENSE).
