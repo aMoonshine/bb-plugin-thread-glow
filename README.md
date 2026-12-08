@@ -1,26 +1,32 @@
 # Thread Glow
 
-Thread Glow highlights a thread in orange when it changes from active to idle. The highlight appears in the BB thread list and, for split views, on the matching pane title. Selecting the thread clears it. Starting work again or an error also clears it.
+Thread Glow combines five configurable workspace enhancements under **Settings → Installed plugins → Thread Glow**:
 
-Middle-click an open split-pane title to close that pane. This also works for other open pane titles that have a close button. It does not close threads from the sidebar.
+1. **Completion Glow** — Highlights threads that transition from `active` to `idle` while unfocused (in the sidebar thread list and/or split-pane headers) with customizable `#RRGGBB` color, presets, and opacity (`10–80%`).
+2. **Split-Pane Click Navigation** — Plain-clicking a sidebar thread or any **New thread** button opens it in a new split pane; `Ctrl+Click` / `Cmd+Click` opens it in place in the current pane.
+3. **Middle-Click Pane Close** — Middle-click an open split-pane title to close that pane via BB's close button.
+4. **Short Thread Titles** — Registers a `thread-title` AI service (`Thread Glow · Short Titles`) that generates concise 1–3 word titles (configurable `1–5` words) using your signed-in BB account.
+5. **Auto Compact** — Automatically runs `/compact` in place when an idle turn finishes at or above the configured token threshold (default `375,000` tokens), with cooldown, provider filter, root-thread toggle, and optional focus note.
 
-Clicking a thread in the sidebar opens it in a new split pane (or focuses it if already open) instead of replacing the active pane; `Ctrl+Click` / `Cmd+Click` opens it in place in the current pane.
+## CLI
+
+- `bb thread-glow status [--all] [--json]` — Show current plugin settings and active thread context sizes.
+- `bb thread-glow title [thread-id] [--json]` — Regenerate a thread title using the active short-title AI service.
+- `bb thread-glow compact <thread-id> [--dry-run] [--force] [--json]` — Evaluate or compact a specific thread.
 
 ## Requirements
 
-BB 0.47 or later and BB Plugin SDK 0.6.79 or later. No external account or service is required.
-
-## Behaviour and limitations
-
-- A highlight indicates an observed transition to idle, not proof that a task succeeded. Review the thread for the result.
-- The plugin detects transitions while the BB window is open; it does not reconstruct older completed work.
-- Highlights are stored in the current client window's local storage. Other windows or devices may have different state.
-- The plugin uses BB's current sidebar and split-pane markup. A future BB update may change that markup and require a plugin update.
-- There are no plugin-specific settings yet.
+BB 0.51 or later and BB Plugin SDK 0.6.216 or later. Short thread titles use your signed-in BB account; other features require no external account or service.
 
 ## Development
 
-Install dependencies with `npm install`, run `npm run typecheck`, then build with `bb plugin build`. Install a local development copy with `bb plugin install .`.
+```sh
+npm install
+npm run typecheck
+npm test
+bb plugin build
+bb plugin install .
+```
 
 ## License
 

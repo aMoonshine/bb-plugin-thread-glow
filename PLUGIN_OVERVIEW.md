@@ -1,17 +1,19 @@
 ## What you get
 
-Thread Glow colours a thread orange when observed work stops, so you can find it in the thread list. When the thread is open in a split view, its pane title uses the same highlight.
-
-Selecting the thread clears its highlight. Starting work again or an error also clears it.
-
-Middle-click the title of an open split pane to close it using BB's close control. This also works for other pane titles with a close button. The sidebar thread list is unaffected.
-
-Clicking a thread in the sidebar opens it in a new split pane (or focuses it if already open) instead of replacing the active pane; `Ctrl+Click` / `Cmd+Click` opens it in place in the current pane.
+- **Completion glow**: Colours threads in the sidebar and matching split-pane headers when observed work finishes while the thread is unfocused. Pick any hex color or preset, adjust opacity (10% to 80%), toggle sidebar or pane highlights separately, and preview changes live in Settings.
+- **Split-pane navigation**: Clicking a thread or any **New thread** button (sidebar header, navigation list, or project row) opens it in a new split pane instead of replacing the active view. Hold `Ctrl+Click` or `Cmd+Click` to open in place in the current pane.
+- **Middle-click pane close**: Middle-clicking any open split-pane header closes it using BB's close button without touching the sidebar thread list.
+- **Short thread titles**: Registers a `thread-title` AI service that keeps new and regenerated thread titles to 1–3 words (configurable 1–5 words) via your signed-in BB account.
+- **Auto-compaction**: Automatically runs `/compact` in place once an idle thread reaches your configured token threshold (default `375,000` tokens), with configurable cooldown, provider filter, root-thread filter, and optional focus note.
 
 ## How it works
 
-The plugin observes thread status while the BB window is open and stores highlights in that client's local storage. It does not reconstruct completion events that happened while the window was closed. A highlight means a transition to idle was observed; check the conversation to confirm the task result.
+Every module can be toggled independently under **Settings → Installed plugins → Thread Glow** and syncs live across windows. Highlight state is kept in local browser storage, and auto-compaction stores per-thread cooldowns in BB plugin storage.
+
+## CLI
+
+Inspect settings and thread context sizes with `bb thread-glow status [--all] [--json]`, regenerate a short title with `bb thread-glow title [thread-id] [--json]`, or run compaction with `bb thread-glow compact <thread-id> [--dry-run] [--force] [--json]`.
 
 ## Requirements
 
-BB 0.47 or later. No account, API key, or external service is required. The plugin relies on the current BB sidebar and split-pane markup, which may change in a future BB update.
+BB 0.51 or later and Plugin SDK 0.6.216 or later. Short title generation uses your signed-in BB account; other features require no account or external service.
