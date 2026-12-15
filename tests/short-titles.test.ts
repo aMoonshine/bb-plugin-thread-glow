@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  buildShortTitleCondensePrompt,
   buildShortTitlePromptFromTask,
   cleanShortTitle,
+  exceedsShortTitleBudget,
   isThreadTitlePrompt,
   rewriteAiPromptForShortTitle,
 } from "../short-titles.ts";
@@ -35,10 +37,11 @@ test("isThreadTitlePrompt recognizes BB generate-thread-metadata prompts and ign
 test("rewriteAiPromptForShortTitle rewrites BB title prompts with positive goal framing and passes commit prompts untouched", () => {
   assert.equal(rewriteAiPromptForShortTitle(SAMPLE_COMMIT_PROMPT, 3), SAMPLE_COMMIT_PROMPT);
 
-  const rewritten = rewriteAiPromptForShortTitle(SAMPLE_BB_TITLE_PROMPT, 3);
+  const rewritten = rewriteAiPromptForShortTitle(SAMPLE_BB_TITLE_PROMPT, 2, 20);
   assert.notEqual(rewritten, SAMPLE_BB_TITLE_PROMPT);
   assert.ok(!rewritten.includes("Keep it under about 40 characters"));
-  assert.ok(rewritten.includes("1 to 3"));
+  assert.ok(rewritten.includes("1 to 2"));
+  assert.ok(rewritten.includes("20 characters"));
   assert.ok(rewritten.includes("core essence"));
   assert.ok(rewritten.includes("Сделай разработку и визуализацию плагина Swarm Board для отображения агентов"));
   assert.ok(rewritten.includes("Later messages from the user"));
@@ -46,11 +49,30 @@ test("rewriteAiPromptForShortTitle rewrites BB title prompts with positive goal 
 });
 
 test("buildShortTitlePromptFromTask uses positive framing without prohibition lists", () => {
-  const prompt = buildShortTitlePromptFromTask("Оптимизация использования RAM вместо swap", 2);
+  const prompt = buildShortTitlePromptFromTask("Оптимизация использования RAM вместо swap", 2, null, 20);
   assert.ok(prompt.includes("1 to 2"));
+  assert.ok(prompt.includes("20 characters"));
   assert.ok(prompt.includes("Оптимизация использования RAM вместо swap"));
   assert.ok(prompt.includes("Контент-завод"));
   assert.equal(/\b(?:no quotes|no explanation|no trailing|drop generic|never|avoid|don't)\b/iu.test(prompt), false);
+});
+
+test("exceedsShortTitleBudget and buildShortTitleCondensePrompt enforce word and character limits", () => {
+  assert.equal(exceedsShortTitleBudget("Оптимизация анимаций Sosny", 2, 20), true);
+  assert.equal(exceedsShortTitleBudget("Оптимизация анимаций", 2, 18), true);
+  assert.equal(exceedsShortTitleBudget("Анимация Сосны", 2, 20), false);
+  assert.equal(exceedsShortTitleBudget("Фикс ББ Маркетплейс", 3, 20), false);
+  assert.equal(exceedsShortTitleBudget("Фикс ББ Маркетплейс", 2, 20), true);
+
+  const condense = buildShortTitleCondensePrompt(
+    "Оптимизация анимаций Sosny",
+    "Оптимизация анимаций на сайте Сосны",
+    2,
+    20,
+  );
+  assert.ok(condense.includes("Оптимизация анимаций Sosny"));
+  assert.ok(condense.includes("1 to 2"));
+  assert.ok(condense.includes("20 characters"));
 });
 
 test("cleanShortTitle unwraps think blocks, labels, quotes, and punctuation without slicing model words", () => {

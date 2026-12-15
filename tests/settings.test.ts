@@ -15,13 +15,17 @@ test("DEFAULT_SETTINGS provides expected defaults for glow, navigation, and auto
   assert.deepEqual(DEFAULT_SETTINGS, {
     glowEnabled: true,
     glowSidebarEnabled: true,
+    glowSidebarStyle: "row",
+    glowSidebarColor: "#ff8030",
     glowPaneHeaderEnabled: true,
+    glowPaneHeaderColor: "#ff8030",
     glowColor: "#ff8030",
     glowOpacity: 38,
     splitClickEnabled: true,
     middleClickCloseEnabled: true,
     shortTitlesEnabled: true,
-    shortTitlesMaxWords: 3,
+    shortTitlesMaxWords: 2,
+    shortTitlesMaxChars: 20,
     autoCompactEnabled: true,
     compactThresholdTokens: 375_000,
     compactCooldownSeconds: 180,
@@ -52,10 +56,32 @@ test("parseSettings and mergeSettingsPatch fill defaults, preserve fields, norma
 
   const upperParsed = parseSettings({ glowColor: "  #00AAFF  " });
   assert.equal(upperParsed.glowColor, "#00aaff");
+  assert.equal(upperParsed.glowSidebarColor, "#00aaff");
+  assert.equal(upperParsed.glowPaneHeaderColor, "#00aaff");
+
+  const splitColors = mergeSettingsPatch(DEFAULT_SETTINGS, {
+    glowSidebarStyle: "icon",
+    glowSidebarColor: "#10B981",
+    glowPaneHeaderColor: "#38BDF8",
+    shortTitlesMaxChars: 18,
+  });
+  assert.equal(splitColors.glowSidebarStyle, "icon");
+  assert.equal(splitColors.glowSidebarColor, "#10b981");
+  assert.equal(splitColors.glowPaneHeaderColor, "#38bdf8");
+  assert.equal(splitColors.shortTitlesMaxChars, 18);
+
+  const iconBgStyle = mergeSettingsPatch(splitColors, { glowSidebarStyle: "icon-bg" });
+  assert.equal(iconBgStyle.glowSidebarStyle, "icon-bg");
+
+  const partialOverride = parseSettings({ glowColor: "#10b981", glowSidebarColor: "#a855f7" });
+  assert.equal(partialOverride.glowSidebarColor, "#a855f7");
+  assert.equal(partialOverride.glowPaneHeaderColor, "#10b981");
 
   assert.throws(() => mergeSettingsPatch(DEFAULT_SETTINGS, { glowColor: "#xyz" }));
-  assert.throws(() => mergeSettingsPatch(DEFAULT_SETTINGS, { glowColor: "red" }));
+  assert.throws(() => mergeSettingsPatch(DEFAULT_SETTINGS, { glowSidebarColor: "red" }));
+  assert.throws(() => mergeSettingsPatch(DEFAULT_SETTINGS, { glowPaneHeaderColor: "#12345" }));
   assert.throws(() => parseSettings({ glowColor: "#12345" }));
+  assert.throws(() => parseSettings({ glowSidebarStyle: "pill" }));
 
   assert.throws(() => mergeSettingsPatch(DEFAULT_SETTINGS, { glowOpacity: 9 }));
   assert.throws(() => mergeSettingsPatch(DEFAULT_SETTINGS, { glowOpacity: 81 }));
@@ -68,6 +94,8 @@ test("parseSettings and mergeSettingsPatch fill defaults, preserve fields, norma
 
   assert.throws(() => mergeSettingsPatch(DEFAULT_SETTINGS, { shortTitlesMaxWords: 0 }));
   assert.throws(() => mergeSettingsPatch(DEFAULT_SETTINGS, { shortTitlesMaxWords: 6 }));
+  assert.throws(() => mergeSettingsPatch(DEFAULT_SETTINGS, { shortTitlesMaxChars: 11 }));
+  assert.throws(() => mergeSettingsPatch(DEFAULT_SETTINGS, { shortTitlesMaxChars: 41 }));
 });
 
 test("hexToRgba converts #rrggbb and percentage opacity to CSS rgba()", () => {
@@ -115,6 +143,34 @@ test("buildGlowCss respects master and per-surface glow toggles", () => {
   assert.ok(both.includes(GLOW_CLASS));
   assert.ok(both.includes(HEADER_CLASS));
   assert.ok(both.includes(rgba));
+
+  const iconOnlyMode = buildGlowCss({
+    ...DEFAULT_SETTINGS,
+    glowSidebarStyle: "icon",
+    glowSidebarColor: "#10b981",
+    glowPaneHeaderColor: "#38bdf8",
+    glowOpacity: 40,
+  });
+  assert.ok(iconOnlyMode.includes("[data-sidebar-thread-provider]"));
+  assert.ok(iconOnlyMode.includes("color: #10b981 !important;"));
+  assert.ok(iconOnlyMode.includes("drop-shadow("));
+  assert.ok(!iconOnlyMode.includes("box-shadow:"));
+  assert.ok(!iconOnlyMode.includes(`.group\\/thread-row:has(a.${GLOW_CLASS}) {`));
+  assert.ok(iconOnlyMode.includes(`.${HEADER_CLASS} { background-color: rgba(56, 189, 248, 0.4) !important; }`));
+
+  const iconBgMode = buildGlowCss({
+    ...DEFAULT_SETTINGS,
+    glowSidebarStyle: "icon-bg",
+    glowSidebarColor: "#10b981",
+    glowPaneHeaderColor: "#38bdf8",
+    glowOpacity: 40,
+  });
+  assert.ok(iconBgMode.includes("[data-sidebar-thread-provider]"));
+  assert.ok(iconBgMode.includes("color: #10b981 !important;"));
+  assert.ok(iconBgMode.includes("background-color: rgba(16, 185, 129, 0.4) !important;"));
+  assert.ok(iconBgMode.includes("box-shadow:"));
+  assert.ok(!iconBgMode.includes(`.group\\/thread-row:has(a.${GLOW_CLASS}) {`));
+  assert.ok(iconBgMode.includes(`.${HEADER_CLASS} { background-color: rgba(56, 189, 248, 0.4) !important; }`));
 });
 
 test("toAutoCompactSettings maps ThreadGlowSettings cleanly to AutoCompactSettings", () => {

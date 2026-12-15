@@ -19,16 +19,23 @@ export const hexColorSchema = z
   .regex(/^#[0-9a-fA-F]{6}$/, "Color must be a #RRGGBB hex value")
   .transform((value) => value.toLowerCase());
 
+export const glowSidebarStyleSchema = z.enum(["row", "icon", "icon-bg"]);
+export type GlowSidebarStyle = z.infer<typeof glowSidebarStyleSchema>;
+
 export const threadGlowSettingsSchema = z.object({
   glowEnabled: z.boolean().default(true),
   glowSidebarEnabled: z.boolean().default(true),
+  glowSidebarStyle: glowSidebarStyleSchema.default("row"),
+  glowSidebarColor: hexColorSchema.default("#ff8030"),
   glowPaneHeaderEnabled: z.boolean().default(true),
+  glowPaneHeaderColor: hexColorSchema.default("#ff8030"),
   glowColor: hexColorSchema.default("#ff8030"),
   glowOpacity: z.number().int().min(10).max(80).default(38),
   splitClickEnabled: z.boolean().default(true),
   middleClickCloseEnabled: z.boolean().default(true),
   shortTitlesEnabled: z.boolean().default(true),
-  shortTitlesMaxWords: z.number().int().min(1).max(5).default(3),
+  shortTitlesMaxWords: z.number().int().min(1).max(5).default(2),
+  shortTitlesMaxChars: z.number().int().min(12).max(40).default(20),
   autoCompactEnabled: z.boolean().default(true),
   compactThresholdTokens: z.number().int().min(50_000).max(2_000_000).default(375_000),
   compactCooldownSeconds: z.number().int().min(10).max(86_400).default(180),
@@ -41,13 +48,17 @@ export const threadGlowSettingsPatchSchema = z
   .object({
     glowEnabled: z.boolean().optional(),
     glowSidebarEnabled: z.boolean().optional(),
+    glowSidebarStyle: glowSidebarStyleSchema.optional(),
+    glowSidebarColor: hexColorSchema.optional(),
     glowPaneHeaderEnabled: z.boolean().optional(),
+    glowPaneHeaderColor: hexColorSchema.optional(),
     glowColor: hexColorSchema.optional(),
     glowOpacity: z.number().int().min(10).max(80).optional(),
     splitClickEnabled: z.boolean().optional(),
     middleClickCloseEnabled: z.boolean().optional(),
     shortTitlesEnabled: z.boolean().optional(),
     shortTitlesMaxWords: z.number().int().min(1).max(5).optional(),
+    shortTitlesMaxChars: z.number().int().min(12).max(40).optional(),
     autoCompactEnabled: z.boolean().optional(),
     compactThresholdTokens: z.number().int().min(50_000).max(2_000_000).optional(),
     compactCooldownSeconds: z.number().int().min(10).max(86_400).optional(),
@@ -62,14 +73,32 @@ export type ThreadGlowSettingsPatch = z.infer<typeof threadGlowSettingsPatchSche
 
 export const DEFAULT_SETTINGS: ThreadGlowSettings = threadGlowSettingsSchema.parse({});
 
+function hydrateLegacyGlowColors(raw: unknown): unknown {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+    return raw ?? {};
+  }
+  const rec = raw as Record<string, unknown>;
+  if (typeof rec.glowColor !== "string") {
+    return rec;
+  }
+  const next: Record<string, unknown> = { ...rec };
+  if (next.glowSidebarColor === undefined) {
+    next.glowSidebarColor = rec.glowColor;
+  }
+  if (next.glowPaneHeaderColor === undefined) {
+    next.glowPaneHeaderColor = rec.glowColor;
+  }
+  return next;
+}
+
 /** Parses settings input, filling omitted fields with defaults and rejecting invalid values. */
 export function parseSettings(raw: unknown): ThreadGlowSettings {
-  return threadGlowSettingsSchema.parse(raw ?? {});
+  return threadGlowSettingsSchema.parse(hydrateLegacyGlowColors(raw));
 }
 
 /** Parses persisted settings safely, falling back to defaults when stored data is corrupt. */
 export function safeParseSettings(raw: unknown): ThreadGlowSettings {
-  const result = threadGlowSettingsSchema.safeParse(raw ?? {});
+  const result = threadGlowSettingsSchema.safeParse(hydrateLegacyGlowColors(raw));
   return result.success ? result.data : { ...DEFAULT_SETTINGS };
 }
 
@@ -79,7 +108,16 @@ export function mergeSettingsPatch(
   patch: ThreadGlowSettingsPatch,
 ): ThreadGlowSettings {
   const validPatch = threadGlowSettingsPatchSchema.parse(patch);
-  return threadGlowSettingsSchema.parse({ ...current, ...validPatch });
+  const next: Record<string, unknown> = { ...current, ...validPatch };
+  if (validPatch.glowColor !== undefined) {
+    if (validPatch.glowSidebarColor === undefined) {
+      next.glowSidebarColor = validPatch.glowColor;
+    }
+    if (validPatch.glowPaneHeaderColor === undefined) {
+      next.glowPaneHeaderColor = validPatch.glowColor;
+    }
+  }
+  return threadGlowSettingsSchema.parse(next);
 }
 
 /** Converts a #rrggbb hex string and integer percentage (10..80) into a CSS rgba() string. */
@@ -98,19 +136,35 @@ export function buildGlowCss(
     ThreadGlowSettings,
     | "glowEnabled"
     | "glowSidebarEnabled"
+    | "glowSidebarStyle"
+    | "glowSidebarColor"
     | "glowPaneHeaderEnabled"
-    | "glowColor"
+    | "glowPaneHeaderColor"
     | "glowOpacity"
   >,
 ): string {
   if (!settings.glowEnabled) return "";
   const rules: string[] = [];
-  const rgba = hexToRgba(settings.glowColor, settings.glowOpacity);
   if (settings.glowSidebarEnabled) {
-    rules.push(`.group\\/thread-row:has(a.${GLOW_CLASS}) { background-color: ${rgba} !important; }`);
+    const sidebarHex = hexColorSchema.parse(settings.glowSidebarColor);
+    const sidebarRgba = hexToRgba(sidebarHex, settings.glowOpacity);
+    if (settings.glowSidebarStyle === "icon") {
+      const logoGlowRgba = hexToRgba(sidebarHex, Math.min(90, settings.glowOpacity + 25));
+      rules.push(
+        `.group\\/thread-row:has(a.${GLOW_CLASS}) [data-sidebar-thread-provider] { color: ${sidebarHex} !important; filter: drop-shadow(0 0 4px ${logoGlowRgba}) !important; }`,
+      );
+    } else if (settings.glowSidebarStyle === "icon-bg") {
+      const haloRgba = hexToRgba(sidebarHex, Math.min(85, settings.glowOpacity + 18));
+      rules.push(
+        `.group\\/thread-row:has(a.${GLOW_CLASS}) [data-sidebar-thread-provider] { color: ${sidebarHex} !important; background-color: ${sidebarRgba} !important; border-radius: 5px !important; box-shadow: 0 0 0 2px ${sidebarRgba}, 0 0 8px ${haloRgba} !important; }`,
+      );
+    } else {
+      rules.push(`.group\\/thread-row:has(a.${GLOW_CLASS}) { background-color: ${sidebarRgba} !important; }`);
+    }
   }
   if (settings.glowPaneHeaderEnabled) {
-    rules.push(`.${HEADER_CLASS} { background-color: ${rgba} !important; }`);
+    const headerRgba = hexToRgba(settings.glowPaneHeaderColor, settings.glowOpacity);
+    rules.push(`.${HEADER_CLASS} { background-color: ${headerRgba} !important; }`);
   }
   return rules.join(" ");
 }

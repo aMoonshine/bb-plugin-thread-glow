@@ -21,6 +21,7 @@ import {
   HEADER_CLASS,
   hexColorSchema,
   hexToRgba,
+  type GlowSidebarStyle,
   type ThreadGlowSettings,
   type ThreadGlowSettingsPatch,
 } from "./settings-model.js";
@@ -134,7 +135,9 @@ function Monitor() {
   const { threadId } = useBbContext();
   const navigate = useBbNavigate();
   const split = useSidebarSplitLayout();
-  const focusedThreadId = split?.panes.find(pane => pane.isFocused)?.threadId ?? threadId;
+  const focusedThreadId = split
+    ? (split.panes.find(pane => pane.isFocused)?.threadId ?? null)
+    : threadId;
   const focusedThreadRef = useRef(focusedThreadId);
   focusedThreadRef.current = focusedThreadId;
   const navigateRef = useRef(navigate);
@@ -176,17 +179,44 @@ function Monitor() {
       });
     };
     paintRef.current = paint;
+    const clearThread = (id: string | null | undefined) => {
+      if (id && completed.current.delete(id)) {
+        save();
+        paint();
+      }
+    };
+    const paneThreadForTarget = (target: EventTarget | null): string | null => {
+      if (!(target instanceof Element)) return null;
+      let el: Element | null = target.closest("[data-split-pane-id]");
+      while (el instanceof HTMLElement) {
+        const mapped = paneThreads.current.get(el.dataset.splitPaneId ?? "");
+        if (mapped) return mapped;
+        el = el.parentElement?.closest("[data-split-pane-id]") ?? null;
+      }
+      if (target.closest("[data-app-composer], [data-split-pane-id], main")) {
+        return focusedThreadRef.current;
+      }
+      return null;
+    };
     const onPointerDown = (event: PointerEvent) => {
+      clearThread(paneThreadForTarget(event.target));
       if (event.button !== 0) return;
       dragOriginRef.current = { x: event.clientX, y: event.clientY };
+    };
+    const onFocusIn = (event: FocusEvent) => {
+      clearThread(paneThreadForTarget(event.target));
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      clearThread(paneThreadForTarget(event.target) ?? focusedThreadRef.current);
     };
     const onClick = (event: MouseEvent) => {
       if (syntheticClicks.has(event)) return;
       const target = event.target;
       if (!(target instanceof Element)) return;
+      clearThread(paneThreadForTarget(target));
       const row = target.closest<HTMLElement>("[data-sidebar-thread-id]");
       const id = row?.dataset.sidebarThreadId;
-      if (id && completed.current.delete(id)) { save(); paint(); }
+      clearThread(id);
 
       if (!settingsRef.current.splitClickEnabled) return;
       if (event.button !== 0 || event.shiftKey || event.altKey) return;
@@ -257,22 +287,32 @@ function Monitor() {
     const observer = new MutationObserver(paint);
     observer.observe(document.body, { childList: true, subtree: true });
     const onFocus = () => {
-      const id = focusedThreadRef.current;
-      if (id && completed.current.delete(id)) { save(); paint(); }
+      clearThread(focusedThreadRef.current);
+    };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible") {
+        clearThread(focusedThreadRef.current);
+      }
     };
     document.addEventListener("pointerdown", onPointerDown, true);
+    document.addEventListener("focusin", onFocusIn, true);
+    document.addEventListener("keydown", onKeyDown, true);
     document.addEventListener("click", onClick, true);
     document.addEventListener("mousedown", onMiddleDown, true);
     document.addEventListener("auxclick", onMiddleClick, true);
     window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onVisibilityChange);
     paint();
     return () => {
       observer.disconnect();
       document.removeEventListener("pointerdown", onPointerDown, true);
+      document.removeEventListener("focusin", onFocusIn, true);
+      document.removeEventListener("keydown", onKeyDown, true);
       document.removeEventListener("click", onClick, true);
       document.removeEventListener("mousedown", onMiddleDown, true);
       document.removeEventListener("auxclick", onMiddleClick, true);
       window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
       document.querySelectorAll(`.${GLOW_CLASS}, .${HEADER_CLASS}`).forEach(el => el.classList.remove(GLOW_CLASS, HEADER_CLASS));
       paintRef.current = () => {};
       styleRef.current = null;
@@ -291,7 +331,7 @@ function Monitor() {
     for (const t of threads) {
       const before = previous.current.get(t.id);
       if (ready.current && before === "active" && t.status === "idle" && !(t.id === focusedThreadRef.current && document.hasFocus())) completed.current.add(t.id);
-      if (t.status === "active" || t.status === "error") completed.current.delete(t.id);
+      if (t.status !== "idle") completed.current.delete(t.id);
       previous.current.set(t.id, t.status);
     }
     ready.current = true;
@@ -309,7 +349,13 @@ function Monitor() {
 const BbIcon = experimental_Icon;
 
 const WORD_LIMIT_PRESETS = [2, 3, 4] as const;
-const DEFAULT_TITLE_SAMPLE = "Сделай разработку и визуализацию плагина Swarm Board для отображения агентов";
+const CHAR_LIMIT_PRESETS = [18, 20, 24] as const;
+const SIDEBAR_STYLE_OPTIONS: ReadonlyArray<{ value: GlowSidebarStyle; label: string }> = [
+  { value: "row", label: "Full row" },
+  { value: "icon", label: "Logo only" },
+  { value: "icon-bg", label: "Logo + background" },
+];
+const DEFAULT_TITLE_SAMPLE = "Оптимизация анимаций на сайте Сосны";
 
 function countActiveFeatures(s: ThreadGlowSettings): number {
   return [
@@ -321,25 +367,26 @@ function countActiveFeatures(s: ThreadGlowSettings): number {
   ].filter(Boolean).length;
 }
 
-function GlowSettingsCard({
-  settings,
-  onUpdate,
+function ColorPickerRow({
+  label,
+  ariaPrefix,
+  value,
+  disabled,
+  onChange,
 }: {
-  settings: ThreadGlowSettings;
-  onUpdate: (patch: ThreadGlowSettingsPatch) => Promise<void>;
+  label: string;
+  ariaPrefix: string;
+  value: string;
+  disabled: boolean;
+  onChange: (hex: string) => void;
 }) {
-  const [hexDraft, setHexDraft] = useState(settings.glowColor);
+  const [hexDraft, setHexDraft] = useState(value);
   const [hexError, setHexError] = useState<string | null>(null);
-  const [opacityDraft, setOpacityDraft] = useState(settings.glowOpacity);
 
   useEffect(() => {
-    setHexDraft(settings.glowColor);
+    setHexDraft(value);
     setHexError(null);
-  }, [settings.glowColor]);
-
-  useEffect(() => {
-    setOpacityDraft(settings.glowOpacity);
-  }, [settings.glowOpacity]);
+  }, [value]);
 
   const commitHex = () => {
     const parsed = hexColorSchema.safeParse(hexDraft);
@@ -349,10 +396,86 @@ function GlowSettingsCard({
     }
     setHexError(null);
     setHexDraft(parsed.data);
-    if (parsed.data !== settings.glowColor) {
-      void onUpdate({ glowColor: parsed.data });
+    if (parsed.data !== value) {
+      onChange(parsed.data);
     }
   };
+
+  return (
+    <div className="space-y-1.5">
+      <div className="text-xs font-medium text-muted-foreground">{label}</div>
+      <div className="flex flex-wrap items-center gap-2">
+        <input
+          type="color"
+          aria-label={`${ariaPrefix} color picker`}
+          disabled={disabled}
+          value={value}
+          onChange={(e) => {
+            const next = e.target.value.toLowerCase();
+            setHexDraft(next);
+            setHexError(null);
+            onChange(next);
+          }}
+          className="h-8 w-10 cursor-pointer rounded border border-input bg-background p-0.5 disabled:cursor-not-allowed disabled:opacity-50"
+        />
+        <input
+          type="text"
+          aria-label={`${ariaPrefix} color hex`}
+          disabled={disabled}
+          value={hexDraft}
+          onChange={(e) => {
+            setHexDraft(e.target.value);
+            if (hexError) setHexError(null);
+          }}
+          onBlur={commitHex}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") commitHex();
+          }}
+          placeholder="#ff8030"
+          className={cn(INPUT_CLASS, "w-28 font-mono")}
+        />
+        <div className="flex items-center gap-1.5">
+          {GLOW_COLOR_PRESETS.map((preset) => {
+            const active = value === preset.hex;
+            return (
+              <button
+                key={preset.hex}
+                type="button"
+                disabled={disabled}
+                title={`${preset.label} (${preset.hex})`}
+                aria-label={`Use ${preset.label} for ${ariaPrefix}`}
+                onClick={() => {
+                  setHexDraft(preset.hex);
+                  setHexError(null);
+                  onChange(preset.hex);
+                }}
+                className={cn(
+                  "size-6 cursor-pointer rounded-full border border-border transition-transform hover:scale-105 disabled:cursor-not-allowed disabled:opacity-50",
+                  active && "ring-2 ring-foreground ring-offset-2 ring-offset-background",
+                )}
+                style={{ backgroundColor: preset.hex }}
+              />
+            );
+          })}
+        </div>
+      </div>
+      {hexError && <div className="text-xs text-destructive">{hexError}</div>}
+    </div>
+  );
+}
+
+function GlowSettingsCard({
+  settings,
+  onUpdate,
+}: {
+  settings: ThreadGlowSettings;
+  onUpdate: (patch: ThreadGlowSettingsPatch) => Promise<void>;
+}) {
+  const [opacityDraft, setOpacityDraft] = useState(settings.glowOpacity);
+
+  useEffect(() => {
+    setOpacityDraft(settings.glowOpacity);
+  }, [settings.glowOpacity]);
 
   const commitOpacity = () => {
     if (opacityDraft !== settings.glowOpacity) {
@@ -360,7 +483,12 @@ function GlowSettingsCard({
     }
   };
 
-  const previewColor = hexColorSchema.safeParse(hexDraft).success ? hexDraft : settings.glowColor;
+  const sidebarActive = settings.glowEnabled && settings.glowSidebarEnabled;
+  const headerActive = settings.glowEnabled && settings.glowPaneHeaderEnabled;
+  const sidebarRgba = hexToRgba(settings.glowSidebarColor, opacityDraft);
+  const sidebarLogoGlowRgba = hexToRgba(settings.glowSidebarColor, Math.min(90, opacityDraft + 25));
+  const sidebarHaloRgba = hexToRgba(settings.glowSidebarColor, Math.min(85, opacityDraft + 18));
+  const headerRgba = hexToRgba(settings.glowPaneHeaderColor, opacityDraft);
 
   return (
     <div className="space-y-3 rounded-lg border border-border p-4">
@@ -382,92 +510,123 @@ function GlowSettingsCard({
 
       <div
         className={cn(
-          "space-y-3 border-t border-border/60 pt-2.5 pl-6",
+          "space-y-4 border-t border-border/60 pt-3 pl-6",
           !settings.glowEnabled && "opacity-60",
         )}
       >
-        <label className="flex cursor-pointer items-center justify-between gap-2 text-xs">
-          <span className="flex items-center gap-2">
-            <Checkbox
-              checked={settings.glowSidebarEnabled}
-              disabled={!settings.glowEnabled}
-              onCheckedChange={(checked) => void onUpdate({ glowSidebarEnabled: checked === true })}
-            />
-            <span className="text-foreground">Highlight thread row in sidebar</span>
-          </span>
-          <span className="text-muted-foreground">{settings.glowSidebarEnabled ? "On" : "Off"}</span>
-        </label>
+        <div className="space-y-2.5 rounded-md border border-border/60 p-3">
+          <label className="flex cursor-pointer items-center justify-between gap-2 text-xs">
+            <span className="flex items-center gap-2">
+              <Checkbox
+                checked={settings.glowSidebarEnabled}
+                disabled={!settings.glowEnabled}
+                onCheckedChange={(checked) => void onUpdate({ glowSidebarEnabled: checked === true })}
+              />
+              <span className="font-medium text-foreground">Highlight in sidebar thread list</span>
+            </span>
+            <span className="text-muted-foreground">{settings.glowSidebarEnabled ? "On" : "Off"}</span>
+          </label>
 
-        <label className="flex cursor-pointer items-center justify-between gap-2 text-xs">
-          <span className="flex items-center gap-2">
-            <Checkbox
-              checked={settings.glowPaneHeaderEnabled}
-              disabled={!settings.glowEnabled}
-              onCheckedChange={(checked) => void onUpdate({ glowPaneHeaderEnabled: checked === true })}
-            />
-            <span className="text-foreground">Highlight open split-pane header</span>
-          </span>
-          <span className="text-muted-foreground">{settings.glowPaneHeaderEnabled ? "On" : "Off"}</span>
-        </label>
-
-        <div className="space-y-2 pt-1">
-          <div className="text-xs font-medium text-muted-foreground">Highlight color</div>
-          <div className="flex flex-wrap items-center gap-2">
-            <input
-              type="color"
-              aria-label="Glow color picker"
-              disabled={!settings.glowEnabled}
-              value={settings.glowColor}
-              onChange={(e) => {
-                const next = e.target.value.toLowerCase();
-                setHexDraft(next);
-                setHexError(null);
-                void onUpdate({ glowColor: next });
-              }}
-              className="h-8 w-10 cursor-pointer rounded border border-input bg-background p-0.5 disabled:cursor-not-allowed disabled:opacity-50"
-            />
-            <input
-              type="text"
-              aria-label="Glow color hex"
-              disabled={!settings.glowEnabled}
-              value={hexDraft}
-              onChange={(e) => {
-                setHexDraft(e.target.value);
-                if (hexError) setHexError(null);
-              }}
-              onBlur={commitHex}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") commitHex();
-              }}
-              placeholder="#ff8030"
-              className={cn(INPUT_CLASS, "w-28 font-mono")}
-            />
-            <div className="flex items-center gap-1.5">
-              {GLOW_COLOR_PRESETS.map((preset) => {
-                const active = settings.glowColor === preset.hex;
-                return (
-                  <button
-                    key={preset.hex}
+          <div className={cn("space-y-2.5 pl-6", !sidebarActive && "opacity-60")}>
+            <div className="space-y-1.5">
+              <div className="text-xs font-medium text-muted-foreground">Sidebar highlight mode</div>
+              <div className="flex flex-wrap items-center gap-2">
+                {SIDEBAR_STYLE_OPTIONS.map((option) => (
+                  <Button
+                    key={option.value}
                     type="button"
-                    disabled={!settings.glowEnabled}
-                    title={`${preset.label} (${preset.hex})`}
-                    aria-label={`Use ${preset.label} color`}
-                    onClick={() => {
-                      setHexDraft(preset.hex);
-                      setHexError(null);
-                      void onUpdate({ glowColor: preset.hex });
-                    }}
-                    className={cn(
-                      "size-6 cursor-pointer rounded-full border border-border transition-transform hover:scale-105 disabled:cursor-not-allowed disabled:opacity-50",
-                      active && "ring-2 ring-foreground ring-offset-2 ring-offset-background",
-                    )}
-                    style={{ backgroundColor: preset.hex }}
-                  />
-                );
-              })}
+                    size="sm"
+                    variant={settings.glowSidebarStyle === option.value ? "default" : "outline"}
+                    disabled={!sidebarActive}
+                    onClick={() => void onUpdate({ glowSidebarStyle: option.value })}
+                  >
+                    {option.label}
+                  </Button>
+                ))}
+              </div>
+              <div className="text-[11px] text-muted-foreground">
+                {settings.glowSidebarStyle === "icon"
+                  ? "Colors and glows only the provider logo (no background box) for completed threads and subthreads."
+                  : settings.glowSidebarStyle === "icon-bg"
+                    ? "Highlights the provider logo together with a glowing pill background."
+                    : "Highlights the entire row of completed threads and subthreads."}
+              </div>
+            </div>
+
+            <ColorPickerRow
+              label="Sidebar highlight color"
+              ariaPrefix="Sidebar glow"
+              value={settings.glowSidebarColor}
+              disabled={!sidebarActive}
+              onChange={(hex) => void onUpdate({ glowSidebarColor: hex })}
+            />
+
+            <div className="space-y-1">
+              <div className="text-[11px] font-medium text-muted-foreground">Sidebar preview</div>
+              <div
+                className="flex items-center gap-2 rounded-md border border-border/60 px-2.5 py-1.5 text-xs font-medium text-foreground transition-colors"
+                style={{
+                  backgroundColor:
+                    sidebarActive && settings.glowSidebarStyle === "row" ? sidebarRgba : undefined,
+                }}
+              >
+                <span
+                  className="inline-flex size-4 shrink-0 items-center justify-center rounded text-muted-foreground transition-all"
+                  style={
+                    sidebarActive && settings.glowSidebarStyle === "icon"
+                      ? {
+                          color: settings.glowSidebarColor,
+                          filter: `drop-shadow(0 0 4px ${sidebarLogoGlowRgba})`,
+                        }
+                      : sidebarActive && settings.glowSidebarStyle === "icon-bg"
+                        ? {
+                            color: settings.glowSidebarColor,
+                            backgroundColor: sidebarRgba,
+                            boxShadow: `0 0 0 2px ${sidebarRgba}, 0 0 8px ${sidebarHaloRgba}`,
+                          }
+                        : undefined
+                  }
+                >
+                  <BbIcon name="Sparkles" className="size-3.5" />
+                </span>
+                <span>Анимация Сосны</span>
+              </div>
             </div>
           </div>
-          {hexError && <div className="text-xs text-destructive">{hexError}</div>}
+        </div>
+
+        <div className="space-y-2.5 rounded-md border border-border/60 p-3">
+          <label className="flex cursor-pointer items-center justify-between gap-2 text-xs">
+            <span className="flex items-center gap-2">
+              <Checkbox
+                checked={settings.glowPaneHeaderEnabled}
+                disabled={!settings.glowEnabled}
+                onCheckedChange={(checked) => void onUpdate({ glowPaneHeaderEnabled: checked === true })}
+              />
+              <span className="font-medium text-foreground">Highlight open pane header</span>
+            </span>
+            <span className="text-muted-foreground">{settings.glowPaneHeaderEnabled ? "On" : "Off"}</span>
+          </label>
+
+          <div className={cn("space-y-2.5 pl-6", !headerActive && "opacity-60")}>
+            <ColorPickerRow
+              label="Pane header highlight color"
+              ariaPrefix="Pane header glow"
+              value={settings.glowPaneHeaderColor}
+              disabled={!headerActive}
+              onChange={(hex) => void onUpdate({ glowPaneHeaderColor: hex })}
+            />
+
+            <div className="space-y-1">
+              <div className="text-[11px] font-medium text-muted-foreground">Pane header preview</div>
+              <div
+                className="rounded-md border border-border/60 px-2.5 py-1.5 text-xs font-medium text-foreground transition-colors"
+                style={{ backgroundColor: headerActive ? headerRgba : undefined }}
+              >
+                Фикс ББ Маркетплейс
+              </div>
+            </div>
+          </div>
         </div>
 
         <div className="space-y-1.5">
@@ -490,18 +649,6 @@ function GlowSettingsCard({
             onBlur={commitOpacity}
             className="w-full cursor-pointer accent-foreground disabled:cursor-not-allowed"
           />
-        </div>
-
-        <div className="space-y-1">
-          <div className="text-xs font-medium text-muted-foreground">Live preview</div>
-          <div
-            className="rounded-md border border-border/60 px-3 py-1.5 text-xs font-medium text-foreground transition-colors"
-            style={{
-              backgroundColor: settings.glowEnabled ? hexToRgba(previewColor, opacityDraft) : undefined,
-            }}
-          >
-            Completed thread preview
-          </div>
         </div>
       </div>
     </div>
@@ -801,6 +948,8 @@ function ShortTitlesSettingsCard({
   const rpc = useRpc<typeof rpcContract>();
   const [maxWordsDraft, setMaxWordsDraft] = useState(String(settings.shortTitlesMaxWords));
   const [maxWordsError, setMaxWordsError] = useState<string | null>(null);
+  const [maxCharsDraft, setMaxCharsDraft] = useState(String(settings.shortTitlesMaxChars));
+  const [maxCharsError, setMaxCharsError] = useState<string | null>(null);
   const [samplePrompt, setSamplePrompt] = useState(DEFAULT_TITLE_SAMPLE);
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<string | null>(null);
@@ -811,6 +960,11 @@ function ShortTitlesSettingsCard({
     setMaxWordsError(null);
   }, [settings.shortTitlesMaxWords]);
 
+  useEffect(() => {
+    setMaxCharsDraft(String(settings.shortTitlesMaxChars));
+    setMaxCharsError(null);
+  }, [settings.shortTitlesMaxChars]);
+
   const commitMaxWords = () => {
     const num = Number(maxWordsDraft);
     if (!Number.isInteger(num) || num < 1 || num > 5) {
@@ -820,6 +974,18 @@ function ShortTitlesSettingsCard({
     setMaxWordsError(null);
     if (num !== settings.shortTitlesMaxWords) {
       void onUpdate({ shortTitlesMaxWords: num });
+    }
+  };
+
+  const commitMaxChars = () => {
+    const num = Number(maxCharsDraft);
+    if (!Number.isInteger(num) || num < 12 || num > 40) {
+      setMaxCharsError("Enter an integer between 12 and 40 characters");
+      return;
+    }
+    setMaxCharsError(null);
+    if (num !== settings.shortTitlesMaxChars) {
+      void onUpdate({ shortTitlesMaxChars: num });
     }
   };
 
@@ -850,7 +1016,7 @@ function ShortTitlesSettingsCard({
           <span>
             <span className="block text-sm font-medium text-foreground">Enable short thread titles</span>
             <span className="block text-xs text-muted-foreground">
-              Generates concise 1–3 word thread titles automatically via BB&apos;s thread-title AI service (uses your signed-in bb account).
+              Generates compact 1–{settings.shortTitlesMaxWords} word titles (up to {settings.shortTitlesMaxChars} chars) that fit cleanly in the sidebar without clipping.
             </span>
           </span>
         </span>
@@ -907,6 +1073,47 @@ function ShortTitlesSettingsCard({
         </div>
 
         <div className="space-y-1.5">
+          <div className="text-xs font-medium text-foreground">Max characters per title</div>
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              type="number"
+              aria-label="Max characters per title"
+              min={12}
+              max={40}
+              step={1}
+              disabled={!settings.shortTitlesEnabled}
+              value={maxCharsDraft}
+              onChange={(e) => {
+                setMaxCharsDraft(e.target.value);
+                if (maxCharsError) setMaxCharsError(null);
+              }}
+              onBlur={commitMaxChars}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") commitMaxChars();
+              }}
+              className={cn(INPUT_CLASS, "w-24 tabular-nums")}
+            />
+            {CHAR_LIMIT_PRESETS.map((preset) => (
+              <Button
+                key={preset}
+                type="button"
+                variant={settings.shortTitlesMaxChars === preset ? "default" : "outline"}
+                size="sm"
+                disabled={!settings.shortTitlesEnabled}
+                onClick={() => {
+                  setMaxCharsDraft(String(preset));
+                  setMaxCharsError(null);
+                  void onUpdate({ shortTitlesMaxChars: preset });
+                }}
+              >
+                {preset} chars
+              </Button>
+            ))}
+          </div>
+          {maxCharsError && <div className="text-xs text-destructive">{maxCharsError}</div>}
+        </div>
+
+        <div className="space-y-1.5">
           <div className="text-xs font-medium text-foreground">Test title generation</div>
           <div className="flex flex-wrap items-center gap-2">
             <input
@@ -934,6 +1141,7 @@ function ShortTitlesSettingsCard({
             <div className="inline-flex items-center gap-1.5 rounded-md border border-border bg-secondary/40 px-2.5 py-1 text-xs font-medium text-foreground">
               <span className="text-muted-foreground">Result:</span>
               <span>{testResult}</span>
+              <span className="text-muted-foreground tabular-nums">({testResult.length} chars)</span>
             </div>
           )}
           {testError && <div className="text-xs text-destructive">{testError}</div>}

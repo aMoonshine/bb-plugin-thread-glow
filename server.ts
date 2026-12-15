@@ -20,8 +20,11 @@ import {
   type ThreadGlowSettings,
 } from "./settings-model.ts";
 import {
+  buildShortTitleCondensePrompt,
   buildShortTitlePromptFromTask,
   cleanShortTitle,
+  exceedsShortTitleBudget,
+  extractTitleTaskContext,
   isThreadTitlePrompt,
   rewriteAiPromptForShortTitle,
   SHORT_TITLE_DISPLAY_NAME,
@@ -171,6 +174,30 @@ export default async function plugin(bb: BbPluginApi) {
     }
   }
 
+  async function generateShortTitleWithBudget(
+    initialPrompt: string,
+    taskContext: string,
+    signal?: AbortSignal,
+  ): Promise<string> {
+    const raw = await callBbComplete(initialPrompt, signal);
+    const cleaned = cleanShortTitle(raw) || raw.trim();
+    const { shortTitlesMaxWords: maxWords, shortTitlesMaxChars: maxChars } = currentSettings;
+    if (!exceedsShortTitleBudget(cleaned, maxWords, maxChars)) {
+      return cleaned;
+    }
+    try {
+      const condensePrompt = buildShortTitleCondensePrompt(cleaned, taskContext, maxWords, maxChars);
+      const retryRaw = await callBbComplete(condensePrompt, signal);
+      const retryCleaned = cleanShortTitle(retryRaw);
+      if (retryCleaned && retryCleaned.length < cleaned.length) {
+        return retryCleaned;
+      }
+    } catch {
+      // Keep the initial cleaned title if the optional condense pass fails or times out.
+    }
+    return cleaned;
+  }
+
   bb.experimental_aiServices.register({
     id: SHORT_TITLE_SERVICE_ID,
     displayName: SHORT_TITLE_DISPLAY_NAME,
@@ -182,13 +209,16 @@ export default async function plugin(bb: BbPluginApi) {
     },
     complete: async (prompt, { signal }) => {
       const isTitle = isThreadTitlePrompt(prompt);
-      const effectivePrompt = isTitle
-        ? rewriteAiPromptForShortTitle(prompt, currentSettings.shortTitlesMaxWords)
-        : prompt;
-      const raw = await callBbComplete(effectivePrompt, signal);
-      if (!isTitle) return raw;
-      const cleaned = cleanShortTitle(raw);
-      return cleaned || raw;
+      if (!isTitle) {
+        return callBbComplete(prompt, signal);
+      }
+      const { taskSection } = extractTitleTaskContext(prompt);
+      const effectivePrompt = rewriteAiPromptForShortTitle(
+        prompt,
+        currentSettings.shortTitlesMaxWords,
+        currentSettings.shortTitlesMaxChars,
+      );
+      return generateShortTitleWithBudget(effectivePrompt, taskSection, signal);
     },
   });
 
@@ -216,9 +246,14 @@ export default async function plugin(bb: BbPluginApi) {
       const prompt = buildShortTitlePromptFromTask(
         samplePrompt,
         currentSettings.shortTitlesMaxWords,
+        null,
+        currentSettings.shortTitlesMaxChars,
       );
-      const raw = await callBbComplete(prompt, rpcCtx.experimental_signal);
-      const title = cleanShortTitle(raw) || raw.trim();
+      const title = await generateShortTitleWithBudget(
+        prompt,
+        samplePrompt,
+        rpcCtx.experimental_signal,
+      );
       return { title };
     },
   });
@@ -443,10 +478,10 @@ export default async function plugin(bb: BbPluginApi) {
           return { exitCode: 0, stdout: JSON.stringify(payload, null, 2) };
         }
         const header = [
-          `Thread Glow: glow=${currentSettings.glowEnabled ? `${currentSettings.glowColor}@${currentSettings.glowOpacity}%` : "off"}`,
+          `Thread Glow: glow=${currentSettings.glowEnabled ? `sidebar(${currentSettings.glowSidebarEnabled ? `${currentSettings.glowSidebarStyle}:${currentSettings.glowSidebarColor}` : "off"}) header(${currentSettings.glowPaneHeaderEnabled ? currentSettings.glowPaneHeaderColor : "off"}) @${currentSettings.glowOpacity}%` : "off"}`,
           `splitClick=${currentSettings.splitClickEnabled}`,
           `middleClose=${currentSettings.middleClickCloseEnabled}`,
-          `shortTitles=${currentSettings.shortTitlesEnabled ? `on(<=${currentSettings.shortTitlesMaxWords}w)` : "off"}`,
+          `shortTitles=${currentSettings.shortTitlesEnabled ? `on(<=${currentSettings.shortTitlesMaxWords}w,<=${currentSettings.shortTitlesMaxChars}ch)` : "off"}`,
           `autoCompact=${currentSettings.autoCompactEnabled} (${currentSettings.compactThresholdTokens} tok, providers=${currentSettings.compactProviders})`,
         ].join(", ");
         const lines = rows.map(

@@ -20,6 +20,7 @@ interface StubOptions {
   >;
   accountState?: "signed-in" | "signed-out" | "unavailable";
   aiReplyText?: string;
+  aiReplyQueue?: string[];
   initialThreadTitleSelection?:
     | { mode: "automatic" }
     | { mode: "off" }
@@ -137,9 +138,10 @@ function createStubBb(options: StubOptions = {}) {
               path: String(args.input?.path ?? ""),
               body: args.input?.body,
             });
+            const queued = options.aiReplyQueue?.[aiFetchCalls.length - 1];
             const raw = {
               status: 200,
-              body: { text: options.aiReplyText ?? "Плагин Swarm Board" },
+              body: { text: queued ?? options.aiReplyText ?? "Плагин Swarm Board" },
             };
             return args.outputSchema.parse(raw);
           }
@@ -387,9 +389,9 @@ test("short-titles AI service status reflects bb-account sign-in state", async (
   await signedOut.dispose();
 });
 
-test("short-titles AI service rewrites title prompts, unwraps reply without word slicing, and passes commit prompts untouched", async () => {
+test("short-titles AI service rewrites title prompts, condenses over-budget drafts once, and passes commit prompts untouched", async () => {
   const stub = createStubBb({
-    aiReplyText: '"Плагин Swarm Board".',
+    aiReplyQueue: ['"Оптимизация анимаций Sosny".', "Анимация Сосны", "fix: commit msg"],
   });
   await plugin(stub.bb);
   const svc = stub.getAiService();
@@ -400,20 +402,23 @@ test("short-titles AI service rewrites title prompts, unwraps reply without word
     "Keep it under about 40 characters.",
     "",
     "Task:",
-    "Разработка и визуализация плагина Swarm Board",
+    "Оптимизация анимаций на сайте Сосны",
   ].join("\n");
 
   const title = await svc.complete(bbTitlePrompt, { signal: new AbortController().signal });
-  assert.equal(title, "Плагин Swarm Board");
-  assert.equal(stub.aiFetchCalls.length, 1);
+  assert.equal(title, "Анимация Сосны");
+  assert.equal(stub.aiFetchCalls.length, 2);
   assert.equal(stub.aiFetchCalls[0]?.path, "/api/ai/v1/complete");
   const sentPrompt = (stub.aiFetchCalls[0]?.body as { prompt: string }).prompt;
-  assert.ok(sentPrompt.includes("1 to 3"));
+  assert.ok(sentPrompt.includes("1 to 2"));
+  assert.ok(sentPrompt.includes("20 characters"));
+  const retryPrompt = (stub.aiFetchCalls[1]?.body as { prompt: string }).prompt;
+  assert.ok(retryPrompt.includes("Оптимизация анимаций Sosny"));
 
   const commitPrompt = "Write a concise git commit message for server.ts";
   await svc.complete(commitPrompt, { signal: new AbortController().signal });
-  assert.equal(stub.aiFetchCalls.length, 2);
-  assert.equal((stub.aiFetchCalls[1]?.body as { prompt: string }).prompt, commitPrompt);
+  assert.equal(stub.aiFetchCalls.length, 3);
+  assert.equal((stub.aiFetchCalls[2]?.body as { prompt: string }).prompt, commitPrompt);
 
   await stub.dispose();
 });

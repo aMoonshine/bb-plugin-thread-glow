@@ -2,10 +2,10 @@
 
 Thread Glow combines five configurable workspace enhancements under **Settings → Installed plugins → Thread Glow**:
 
-1. **Completion Glow** — Highlights threads that transition from `active` to `idle` while unfocused (in the sidebar thread list and/or split-pane headers) with customizable `#RRGGBB` color, presets, and opacity (`10–80%`).
+1. **Completion Glow** — Highlights threads that transition from `active` to `idle` while unfocused, with independent toggles and `#RRGGBB` colors/presets for the sidebar list and split-pane headers, three sidebar highlight modes (**Full row**, **Logo only**, **Logo + background**), and adjustable opacity (`10–80%`).
 2. **Split-Pane Click Navigation** — Plain-clicking a sidebar thread or any **New thread** button opens it in a new split pane; `Ctrl+Click` / `Cmd+Click` opens it in place in the current pane.
 3. **Middle-Click Pane Close** — Middle-click an open split-pane title to close that pane via BB's close button.
-4. **Short Thread Titles** — Registers a `thread-title` AI service (`Thread Glow · Short Titles`) that generates concise 1–3 word titles (configurable `1–5` words) using your signed-in BB account.
+4. **Short Thread Titles** — Registers a `thread-title` AI service (`Thread Glow · Short Titles`) that generates compact sidebar-fitting titles (default `2` words / `20` chars, configurable `1–5` words and `12–40` chars, with one automatic condensation pass for over-budget drafts) using your signed-in BB account.
 5. **Auto Compact** — Automatically runs `/compact` in place when an idle turn finishes at or above the configured token threshold (default `375,000` tokens), with cooldown, provider filter, root-thread toggle, and optional focus note.
 
 ## CLI

@@ -1,9 +1,9 @@
 ## What you get
 
-- **Completion glow**: Colours threads in the sidebar and matching split-pane headers when observed work finishes while the thread is unfocused. Pick any hex color or preset, adjust opacity (10% to 80%), toggle sidebar or pane highlights separately, and preview changes live in Settings.
+- **Completion glow**: Colours threads in the sidebar and matching split-pane headers when observed work finishes while the thread is unfocused. Toggle sidebar and pane-header highlights independently, pick separate hex colors or presets for each surface, choose between **Full row**, **Logo only**, or **Logo + background** in the sidebar list, adjust opacity (10% to 80%), and preview changes live in Settings.
 - **Split-pane navigation**: Clicking a thread or any **New thread** button (sidebar header, navigation list, or project row) opens it in a new split pane instead of replacing the active view. Hold `Ctrl+Click` or `Cmd+Click` to open in place in the current pane.
 - **Middle-click pane close**: Middle-clicking any open split-pane header closes it using BB's close button without touching the sidebar thread list.
-- **Short thread titles**: Registers a `thread-title` AI service that keeps new and regenerated thread titles to 1–3 words (configurable 1–5 words) via your signed-in BB account.
+- **Short thread titles**: Registers a `thread-title` AI service that keeps new and regenerated thread titles compact (default 2 words / 20 characters, configurable 1–5 words and 12–40 characters, with automatic semantic condensation when a draft runs long) via your signed-in BB account.
 - **Auto-compaction**: Automatically runs `/compact` in place once an idle thread reaches your configured token threshold (default `375,000` tokens), with configurable cooldown, provider filter, root-thread filter, and optional focus note.
 
 ## How it works
