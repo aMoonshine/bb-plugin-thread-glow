@@ -16,6 +16,7 @@ export interface CompactRecord {
 export interface ThreadCandidate {
   id: string;
   providerId: string;
+  status?: string;
   parentThreadId: string | null;
   visibility: string;
   archivedAt: number | string | null;
@@ -75,6 +76,9 @@ export function shouldAutoCompact(params: {
   }
   if (thread.archivedAt !== null || thread.deletedAt !== null) {
     return { compact: false, reason: "archived-or-deleted" };
+  }
+  if (thread.status !== undefined && thread.status !== "idle") {
+    return { compact: false, reason: "not-idle" };
   }
   if (
     settings.onlyRootThreads &&

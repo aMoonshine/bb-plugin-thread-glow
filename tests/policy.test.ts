@@ -150,6 +150,30 @@ test("shouldAutoCompact allows child subthreads when onlyRootThreads is false, w
   );
 });
 
+test("shouldAutoCompact skips non-idle threads when status is provided", () => {
+  assert.deepEqual(
+    shouldAutoCompact({
+      thread: makeThread({ status: "active" }),
+      usedTokens: 450_000,
+      queuedCount: 0,
+      settings: DEFAULT_SETTINGS,
+      nowMs: 1_000_000,
+    }),
+    { compact: false, reason: "not-idle" },
+  );
+
+  assert.deepEqual(
+    shouldAutoCompact({
+      thread: makeThread({ status: "idle" }),
+      usedTokens: 450_000,
+      queuedCount: 0,
+      settings: DEFAULT_SETTINGS,
+      nowMs: 1_000_000,
+    }),
+    { compact: true, usedTokens: 450_000, thresholdTokens: 375_000 },
+  );
+});
+
 test("buildCompactCommandText keeps bare /compact by default and trims notes", () => {
   assert.equal(buildCompactCommandText(""), "/compact");
   assert.equal(buildCompactCommandText("   "), "/compact");

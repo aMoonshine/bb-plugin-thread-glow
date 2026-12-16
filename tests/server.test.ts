@@ -21,6 +21,7 @@ interface StubOptions {
   accountState?: "signed-in" | "signed-out" | "unavailable";
   aiReplyText?: string;
   aiReplyQueue?: string[];
+  sendErrorOnce?: Error;
   initialThreadTitleSelection?:
     | { mode: "automatic" }
     | { mode: "off" }
@@ -202,6 +203,11 @@ function createStubBb(options: StubOptions = {}) {
         },
         send: async (args: { threadId: string; input: unknown; mode?: string }) => {
           sendCalls.push(args);
+          if (options.sendErrorOnce) {
+            const err = options.sendErrorOnce;
+            options.sendErrorOnce = undefined;
+            throw err;
+          }
           return { ok: true };
         },
       },
@@ -244,6 +250,12 @@ function createStubBb(options: StubOptions = {}) {
         await h({ thread });
       }
     },
+    emitActive: async (thread: Record<string, unknown>) => {
+      const handlers = eventHandlers.get("thread.active") ?? [];
+      for (const h of handlers) {
+        await h({ thread });
+      }
+    },
     runCli: async (argv: string[]) => {
       assert.ok(cliRegistration, "Expected CLI registration");
       return cliRegistration.run(argv, {});
@@ -255,6 +267,7 @@ function createStubBb(options: StubOptions = {}) {
 function makeThread(id: string, overrides: Record<string, unknown> = {}) {
   return {
     id,
+    status: "idle",
     providerId: "acp-antigravity-acp",
     parentThreadId: null,
     visibility: "visible",
@@ -329,6 +342,7 @@ test("thread.idle skips when disabled and dispatches /compact via mention or nat
   await stub.emitIdle(thrSlash);
   assert.equal(stub.sendCalls.length, 1);
   assert.equal(stub.sendCalls[0]?.threadId, "thr_slash");
+  assert.equal(stub.sendCalls[0]?.mode, "start");
   const firstInput = (stub.sendCalls[0]?.input as Array<{ text: string; mentions: unknown[] }>)[0];
   assert.equal(firstInput?.text, "/compact");
   assert.equal(firstInput?.mentions.length, 1);
@@ -475,5 +489,83 @@ test("RPC title_test and CLI thread-glow title generate short titles", async () 
     title: "Плагин Swarm Board",
   });
 
+  await stub.dispose();
+});
+
+test("thread.idle never steers /compact into a thread that became active before send", async () => {
+  const staleIdle = makeThread("thr_race", {
+    status: "idle",
+    contextWindowUsage: { usedTokens: 450_000 },
+  });
+  const liveActive = makeThread("thr_race", {
+    status: "active",
+    contextWindowUsage: { usedTokens: 450_000 },
+  });
+  const stub = createStubBb({
+    threads: { thr_race: liveActive },
+    headCommandsByThread: {
+      thr_race: [{ name: "compact", source: "command", origin: "builtin", argumentHint: null }],
+    },
+  });
+  await plugin(stub.bb);
+
+  await stub.emitIdle(staleIdle);
+  assert.equal(stub.sendCalls.length, 0);
+  assert.equal(stub.compactCalls.length, 0);
+  assert.equal(stub.kv.get("compact:thr_race"), undefined);
+  await stub.dispose();
+});
+
+test("thread.active during settle window cancels pending auto-compact", async () => {
+  const thr = makeThread("thr_settle", {
+    status: "idle",
+    contextWindowUsage: { usedTokens: 450_000 },
+  });
+  const stub = createStubBb({
+    threads: { thr_settle: thr },
+    headCommandsByThread: {
+      thr_settle: [{ name: "compact", source: "command", origin: "builtin", argumentHint: null }],
+    },
+  });
+  await plugin(stub.bb);
+
+  const idlePromise = stub.emitIdle(thr);
+  await new Promise((resolve) => setTimeout(resolve, 25));
+  await stub.emitActive({ ...thr, status: "active" });
+  await idlePromise;
+
+  assert.equal(stub.sendCalls.length, 0);
+  assert.equal(stub.kv.get("compact:thr_settle"), undefined);
+  await stub.dispose();
+});
+
+test("already_active conflict on mode:start send skips without poisoning cooldown", async () => {
+  const thr = makeThread("thr_conflict", {
+    status: "idle",
+    contextWindowUsage: { usedTokens: 450_000 },
+  });
+  const conflictErr = Object.assign(new Error("Thread is already active"), {
+    details: { reason: "already_active" },
+  });
+  const stub = createStubBb({
+    threads: { thr_conflict: thr },
+    headCommandsByThread: {
+      thr_conflict: [{ name: "compact", source: "command", origin: "builtin", argumentHint: null }],
+    },
+    sendErrorOnce: conflictErr,
+  });
+  await plugin(stub.bb);
+
+  // First idle hits last-millisecond already_active rejection from BB core.
+  await stub.emitIdle(thr);
+  assert.equal(stub.sendCalls.length, 1);
+  assert.equal(stub.sendCalls[0]?.mode, "start");
+  assert.equal(stub.kv.get("compact:thr_conflict"), undefined);
+
+  // Next genuine idle compacts immediately (cooldown was NOT poisoned).
+  await stub.emitIdle(thr);
+  assert.equal(stub.sendCalls.length, 2);
+  assert.equal(stub.sendCalls[1]?.mode, "start");
+  assert.ok(stub.kv.get("compact:thr_conflict"));
   await stub.dispose();
 });

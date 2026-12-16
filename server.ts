@@ -34,6 +34,7 @@ import {
 export const SETTINGS_CHANGED_CHANNEL = "settings-changed";
 const SETTINGS_KV_KEY = "settings";
 const COMPACT_RECORD_PREFIX = "compact:";
+const IDLE_SETTLE_MS = 350;
 const ACCOUNT_PLUGIN_ID = "bb-account";
 const ACCOUNT_STATUS_METHOD = "bb-account.v1.status";
 const ACCOUNT_FETCH_METHOD = "bb-account.v1.fetch";
@@ -75,6 +76,25 @@ export const rpcContract = defineRpcContract({
 
 function compactRecordKey(threadId: string): string {
   return `${COMPACT_RECORD_PREFIX}${threadId}`;
+}
+
+function isThreadActiveConflictError(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const rec = error as {
+    code?: unknown;
+    message?: unknown;
+    details?: { reason?: unknown };
+  };
+  if (rec.details?.reason === "already_active" || rec.code === "already_active") {
+    return true;
+  }
+  if (
+    typeof rec.message === "string" &&
+    /already[_ ]active|thread is already active|not idle/i.test(rec.message)
+  ) {
+    return true;
+  }
+  return false;
 }
 
 export default async function plugin(bb: BbPluginApi) {
@@ -259,6 +279,36 @@ export default async function plugin(bb: BbPluginApi) {
   });
 
   const inFlight = new Set<string>();
+  const pendingIdleSettle = new Map<string, () => void>();
+
+  function cancelIdleSettle(threadId: string): void {
+    const cancel = pendingIdleSettle.get(threadId);
+    if (cancel) {
+      pendingIdleSettle.delete(threadId);
+      cancel();
+    }
+  }
+
+  function waitForIdleSettle(threadId: string, ms: number): Promise<boolean> {
+    cancelIdleSettle(threadId);
+    if (ms <= 0) return Promise.resolve(true);
+    return new Promise((resolve) => {
+      let done = false;
+      const finish = (settled: boolean) => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        if (pendingIdleSettle.get(threadId) === cancel) {
+          pendingIdleSettle.delete(threadId);
+        }
+        resolve(settled);
+      };
+      const cancel = () => finish(false);
+      const timer = setTimeout(() => finish(true), ms);
+      timer.unref?.();
+      pendingIdleSettle.set(threadId, cancel);
+    });
+  }
 
   async function resolveUsedTokens(
     thread: ThreadCandidate & { contextWindowUsage?: { usedTokens: number } | null },
@@ -298,7 +348,10 @@ export default async function plugin(bb: BbPluginApi) {
       try {
         await bb.sdk.threads.compact({ threadId: thread.id });
         return "native-compact";
-      } catch {
+      } catch (error) {
+        if (isThreadActiveConflictError(error)) {
+          throw error;
+        }
         // Provider without supportsManualCompaction (e.g. ACP) uses /compact slash message below.
       }
     }
@@ -324,7 +377,7 @@ export default async function plugin(bb: BbPluginApi) {
     await bb.sdk.threads.send({
       threadId: thread.id,
       input: [{ type: "text", text, mentions }],
-      mode: "auto",
+      mode: "start",
     });
     return "slash-compact";
   }
@@ -339,8 +392,13 @@ export default async function plugin(bb: BbPluginApi) {
     inFlight.add(thread.id);
     try {
       const compactSettings = toAutoCompactSettings(currentSettings);
+      const fetched = await bb.sdk.threads
+        .get({ threadId: thread.id })
+        .catch(() => null);
+      const liveThread: ThreadCandidate & { contextWindowUsage?: { usedTokens: number } | null } =
+        fetched ? { ...thread, ...fetched } : thread;
       const [usedTokens, queued, prevRecord] = await Promise.all([
-        resolveUsedTokens(thread),
+        resolveUsedTokens(liveThread),
         bb.sdk.threads.queuedMessages.list({ threadId: thread.id }),
         options.forceIgnoreCooldown
           ? Promise.resolve(null)
@@ -348,7 +406,7 @@ export default async function plugin(bb: BbPluginApi) {
       ]);
 
       const decision = shouldAutoCompact({
-        thread,
+        thread: liveThread,
         usedTokens,
         queuedCount: queued.length,
         settings: compactSettings,
@@ -371,16 +429,29 @@ export default async function plugin(bb: BbPluginApi) {
         };
       }
 
+      let method: "native-compact" | "slash-compact";
+      try {
+        method = await dispatchCompaction(liveThread, compactSettings.compactNote);
+      } catch (error) {
+        if (isThreadActiveConflictError(error)) {
+          return {
+            action: "skipped" as const,
+            reason: "thread-became-active" as const,
+            usedTokens: decision.usedTokens,
+          };
+        }
+        throw error;
+      }
+
       const record: CompactRecord = {
         at: Date.now(),
-        contextBoundarySeq: thread.contextBoundarySeq ?? null,
+        contextBoundarySeq: liveThread.contextBoundarySeq ?? null,
         usedTokensAtTrigger: decision.usedTokens,
       };
       await bb.storage.kv.set(compactRecordKey(thread.id), record);
 
-      const method = await dispatchCompaction(thread, compactSettings.compactNote);
       bb.log.info(
-        `compacted thread=${thread.id} provider=${thread.providerId} tokens=${decision.usedTokens} via=${method}`,
+        `compacted thread=${liveThread.id} provider=${liveThread.providerId} tokens=${decision.usedTokens} via=${method}`,
       );
       return {
         action: "compacted" as const,
@@ -393,8 +464,18 @@ export default async function plugin(bb: BbPluginApi) {
     }
   }
 
+  bb.events.on("thread.active", ({ thread }) => {
+    cancelIdleSettle(thread.id);
+  });
+
   bb.events.on("thread.idle", async ({ thread }) => {
     try {
+      if (!currentSettings.autoCompactEnabled) return;
+      const settled = await waitForIdleSettle(thread.id, IDLE_SETTLE_MS);
+      if (!settled) {
+        bb.log.info(`thread.idle thread=${thread.id} skipped=became-active-during-settle`);
+        return;
+      }
       const result = await evaluateThread(thread);
       if (
         result.action === "skipped" &&
@@ -523,6 +604,10 @@ export default async function plugin(bb: BbPluginApi) {
 
   bb.onDispose(() => {
     clearTimeout(syncTimer);
+    for (const cancel of Array.from(pendingIdleSettle.values())) {
+      cancel();
+    }
+    pendingIdleSettle.clear();
     inFlight.clear();
   });
 }
