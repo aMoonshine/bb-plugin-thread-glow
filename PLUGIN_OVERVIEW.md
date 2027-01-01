@@ -6,6 +6,8 @@
 - **Short thread titles**: Registers a `thread-title` AI service that keeps new and regenerated thread titles compact (default 2 words / 20 characters, configurable 1–5 words and 12–40 characters, with automatic semantic condensation when a draft runs long) via your signed-in BB account.
 - **Auto-compaction**: Automatically runs `/compact` in place once an idle thread reaches your configured token threshold (default `375,000` tokens), with configurable cooldown, provider filter, root-thread filter, and optional focus note.
 
+- **Collapse right panel after last tab closes** hides the thread panel when its last closable tab disappears. Fixed tabs such as Info and Changes do not count. Enabled by default under **Sidebar & Pane Controls**.
+
 ## How it works
 
 Every module can be toggled independently under **Settings → Installed plugins → Thread Glow** and syncs live across windows. Highlight state is kept in local browser storage, and auto-compaction stores per-thread cooldowns in BB plugin storage.

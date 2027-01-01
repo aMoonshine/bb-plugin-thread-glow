@@ -561,6 +561,7 @@ export default async function plugin(bb: BbPluginApi) {
         const header = [
           `Thread Glow: glow=${currentSettings.glowEnabled ? `sidebar(${currentSettings.glowSidebarEnabled ? `${currentSettings.glowSidebarStyle}:${currentSettings.glowSidebarColor}` : "off"}) header(${currentSettings.glowPaneHeaderEnabled ? currentSettings.glowPaneHeaderColor : "off"}) @${currentSettings.glowOpacity}%` : "off"}`,
           `splitClick=${currentSettings.splitClickEnabled}`,
+          `autoCollapsePanel=${currentSettings.autoCollapsePanelEnabled}`,
           `middleClose=${currentSettings.middleClickCloseEnabled}`,
           `shortTitles=${currentSettings.shortTitlesEnabled ? `on(<=${currentSettings.shortTitlesMaxWords}w,<=${currentSettings.shortTitlesMaxChars}ch)` : "off"}`,
           `autoCompact=${currentSettings.autoCompactEnabled} (${currentSettings.compactThresholdTokens} tok, providers=${currentSettings.compactProviders})`,

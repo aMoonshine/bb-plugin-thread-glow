@@ -279,6 +279,16 @@ function makeThread(id: string, overrides: Record<string, unknown> = {}) {
   };
 }
 
+test("existing installs retain preferences and can persist panel collapse opt-out", async () => {
+  const stub = createStubBb({ initialKv: { settings: { splitClickEnabled: false } } });
+  await plugin(stub.bb);
+  const expected = { ...DEFAULT_SETTINGS, splitClickEnabled: false };
+  assert.deepEqual(await stub.callRpc("settings_get", {}), expected);
+  await stub.callRpc("settings_update", { autoCollapsePanelEnabled: false });
+  assert.deepEqual(stub.kv.get("settings"), { ...expected, autoCollapsePanelEnabled: false });
+  await stub.dispose();
+});
+
 test("RPC settings_get, settings_update, and settings_reset manage KV and publish realtime", async () => {
   const stub = createStubBb();
   await plugin(stub.bb);

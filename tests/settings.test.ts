@@ -1,3 +1,4 @@
+import { panelTransition } from "../lib/panel.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
@@ -23,6 +24,7 @@ test("DEFAULT_SETTINGS provides expected defaults for glow, navigation, and auto
     glowOpacity: 38,
     splitClickEnabled: true,
     middleClickCloseEnabled: true,
+    autoCollapsePanelEnabled: true,
     shortTitlesEnabled: true,
     shortTitlesMaxWords: 2,
     shortTitlesMaxChars: 20,
@@ -43,12 +45,14 @@ test("parseSettings and mergeSettingsPatch fill defaults, preserve fields, norma
     glowColor: "#FF8030",
     glowOpacity: 50,
     splitClickEnabled: false,
+    autoCollapsePanelEnabled: false,
     shortTitlesEnabled: false,
     shortTitlesMaxWords: 2,
   });
   assert.equal(merged.glowColor, "#ff8030");
   assert.equal(merged.glowOpacity, 50);
   assert.equal(merged.splitClickEnabled, false);
+  assert.equal(merged.autoCollapsePanelEnabled, false);
   assert.equal(merged.middleClickCloseEnabled, true);
   assert.equal(merged.shortTitlesEnabled, false);
   assert.equal(merged.shortTitlesMaxWords, 2);
@@ -191,4 +195,26 @@ test("toAutoCompactSettings maps ThreadGlowSettings cleanly to AutoCompactSettin
     providers: "acp-antigravity, codex",
     compactNote: "Keep decisions",
   });
+});
+
+test("collapse once on the last closable tab, ignoring fixed tabs and manual reopen", () => {
+  let previous: string | null = null;
+  function observe(...closable: boolean[]) {
+    const { next, collapse } = panelTransition(previous, "a", true, true, closable.some(Boolean));
+    previous = next;
+    return collapse;
+  }
+  assert.equal(observe(false, false), false);
+  assert.equal(observe(false, false, true, true), false);
+  assert.equal(observe(false, false, true), false);
+  assert.equal(observe(false, false), true);
+  assert.equal(observe(false, false), false);
+});
+
+test("switching threads, disabling or hiding the panel clears pending collapse", () => {
+  const cleared = { next: null, collapse: false };
+  assert.deepEqual(panelTransition("a", "b", true, true, false), cleared);
+  assert.deepEqual(panelTransition("a", "a", false, true, false), cleared);
+  assert.deepEqual(panelTransition("a", "a", true, false, true), cleared);
+  assert.deepEqual(panelTransition(null, "a", true, true, false), cleared);
 });

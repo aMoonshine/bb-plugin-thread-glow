@@ -7,6 +7,8 @@ description: Inspect Thread Glow settings, thread context token counts, regenera
 
 Thread Glow provides configurable completion highlights (with independent sidebar and pane-header colors plus Full row / Logo only / Logo + background sidebar modes), split-pane navigation (including **New thread** buttons), middle-click pane closing, compact short thread titles (word and character limits), and token-threshold auto-compaction. All modules are individually toggleable under **Settings → Installed plugins → Thread Glow**.
 
+**Collapse right panel after last tab closes** hides the thread panel when its last closable tab disappears. Fixed tabs such as Info and Changes do not count. Enabled by default under **Sidebar & Pane Controls**.
+
 ## CLI commands
 
 Inspect current settings and per-thread context token usage:

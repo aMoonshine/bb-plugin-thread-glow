@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
   definePluginApp,
   experimental_Icon,
+  experimental_useAppPanel,
+  experimental_usePanelTabs,
   experimental_useSidebarThreads,
   useBbContext,
   useBbNavigate,
@@ -9,6 +11,7 @@ import {
   useRpc,
   useSidebarSplitLayout,
 } from "@get-bb/plugin-sdk/app";
+import { panelTransition } from "./lib/panel.js";
 import { Button } from "./components/ui/button.js";
 import { Checkbox } from "./components/ui/checkbox.js";
 import { cn } from "./lib/utils.js";
@@ -127,6 +130,24 @@ function useThreadGlowSettings() {
   }, [rpc]);
 
   return { settings, loading, error, updateSettings, resetSettings };
+}
+
+// The header row runs inside each thread's panel context, including split panes.
+function PanelMonitor({ threadId }: { threadId: string }) {
+  const panel = experimental_useAppPanel();
+  const { open, tabs } = experimental_usePanelTabs();
+  const { settings, loading, error } = useThreadGlowSettings();
+  const enabled = !loading && !error && settings.autoCollapsePanelEnabled;
+  const hasClosable = tabs.some(tab => tab.closable);
+  const previous = useRef<string | null>(null);
+
+  useEffect(() => {
+    const { next, collapse } = panelTransition(previous.current, threadId, enabled, open, hasClosable);
+    previous.current = next;
+    if (collapse) panel.close();
+  }, [threadId, enabled, open, hasClosable, panel]);
+
+  return null;
 }
 
 function Monitor() {
@@ -362,6 +383,7 @@ function countActiveFeatures(s: ThreadGlowSettings): number {
     s.glowEnabled,
     s.splitClickEnabled,
     s.middleClickCloseEnabled,
+    s.autoCollapsePanelEnabled,
     s.shortTitlesEnabled,
     s.autoCompactEnabled,
   ].filter(Boolean).length;
@@ -699,6 +721,24 @@ function NavigationSettingsCard({
         </span>
         <span className="text-xs text-muted-foreground">
           {settings.middleClickCloseEnabled ? "Enabled" : "Disabled"}
+        </span>
+      </label>
+
+      <label className="flex cursor-pointer items-center justify-between gap-3 border-t border-border/60 pt-2.5">
+        <span className="flex items-center gap-2.5">
+          <Checkbox
+            checked={settings.autoCollapsePanelEnabled}
+            onCheckedChange={(checked) => void onUpdate({ autoCollapsePanelEnabled: checked === true })}
+          />
+          <span>
+            <span className="block text-sm font-medium text-foreground">Collapse right panel after last tab closes</span>
+            <span className="block text-xs text-muted-foreground">
+              Fixed tabs like Info and Changes can stay open. You can still open them manually.
+            </span>
+          </span>
+        </span>
+        <span className="text-xs text-muted-foreground">
+          {settings.autoCollapsePanelEnabled ? "Enabled" : "Disabled"}
         </span>
       </label>
     </div>
@@ -1162,7 +1202,7 @@ function SettingsPanel() {
     <div className="space-y-4">
       <div className="flex items-center justify-between gap-4">
         <div className="text-sm font-medium text-foreground">
-          Active modules ({countActiveFeatures(settings)}/5)
+          Active modules ({countActiveFeatures(settings)}/6)
         </div>
         <Button variant="outline" size="sm" onClick={() => void resetSettings()}>
           <BbIcon name="RotateCcw" className="size-3.5" />
@@ -1187,6 +1227,7 @@ function SettingsPanel() {
 }
 
 export default definePluginApp((app) => {
+  app.slots.experimental_threadHeaderRow({ id: "panel-monitor", component: PanelMonitor });
   app.slots.experimental_appOverlay({ id: "monitor", component: Monitor });
   app.slots.settingsSection({
     id: "thread-glow",
